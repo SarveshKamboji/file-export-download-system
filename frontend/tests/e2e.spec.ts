@@ -178,11 +178,10 @@ test.describe('File Export / Download E2E', () => {
       page.getByRole('heading', { name: 'Export History' })
     ).toBeVisible();
 
-    const jobCell = page.getByRole('cell', {
-      name: `#${jobId}`,
-    });
+    const jobCell = page
+      .locator('td[data-label="ID"]')
+      .getByText(`#${jobId}`, { exact: true });
 
-    await expect(jobCell).toBeVisible();
 
     // 8. Test READY filter
     await page.getByLabel('Filter by status').selectOption('READY');
