@@ -38,7 +38,10 @@ test.describe('File Export / Download E2E', () => {
       page.getByRole('heading', { name: 'Export Definitions' })
     ).toBeVisible();
 
-    await page.getByRole('button', { name: '+ New Definition' }).click();
+    await page.getByRole('button', {
+      name: '+ New Definition',
+      exact: true,
+    }).click();
 
     await page.getByLabel('Definition Name').fill(defName);
 
