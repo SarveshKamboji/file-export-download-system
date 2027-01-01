@@ -1,0 +1,198 @@
+import { gunzipSync } from 'fflate';
+import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+
+const ADMIN_USER = process.env.E2E_ADMIN_USER || 'demo-user';
+const ADMIN_PASS = process.env.E2E_ADMIN_PASS || 'Admin@12345';
+
+test.describe('File Export / Download E2E', () => {
+  test('configure definition, preview, generate export, download CSV and filter history', async ({
+    page,
+  }) => {
+    const defName = `E2E Overdue ${Date.now()}`;
+
+    // 1. Login
+    await page.goto('/login');
+
+    await page.getByLabel('Username').fill(ADMIN_USER);
+    await page.getByLabel('Password').fill(ADMIN_PASS);
+
+    const responsePromise = page.waitForResponse(
+      response => response.url().includes('/api/auth/login')
+    );
+
+    await page.getByRole('button', { name: 'Sign in' }).click();
+
+    const response = await responsePromise;
+
+    expect(response.status()).toBe(200);
+
+    await expect(
+      page.getByRole('link', { name: 'Export Definitions' })
+    ).toBeVisible();
+
+    // 2. Create export definition
+    await page.getByRole('link', { name: 'Export Definitions' }).click();
+
+    await expect(
+      page.getByRole('heading', { name: 'Export Definitions' })
+    ).toBeVisible();
+
+    await page.getByRole('button', { name: '+ New Definition' }).click();
+
+    await page.getByLabel('Definition Name').fill(defName);
+
+    await page.getByRole('button', {
+      name: 'OVERDUE',
+      exact: true,
+    }).click();
+
+    await page.getByRole('button', {
+      name: 'Create Definition',
+    }).click();
+
+    await expect(
+      page.getByText(`Saved definition "${defName}".`)
+    ).toBeVisible();
+
+    // 3. Preview 10 rows
+    await page.getByRole('button', {
+      name: 'Preview (10 rows)',
+    }).click();
+
+    await expect(
+      page.getByRole('heading', { name: /10-Row Preview/ })
+    ).toBeVisible();
+
+    // 4. Generate export
+    await page.getByRole('link', { name: 'Run Export' }).click();
+
+    await expect(
+      page.getByRole('heading', { name: 'Generate Export Now' })
+    ).toBeVisible();
+
+    await page.getByRole('button', {
+      name: 'Start Export',
+    }).click();
+
+    const jobHeading = page.getByRole('heading', {
+      name: /Export Job #/,
+    });
+
+    await expect(jobHeading).toBeVisible();
+
+    const jobHeadingText = await jobHeading.textContent();
+
+    const jobId = jobHeadingText?.match(/#(\d+)/)?.[1];
+
+    expect(jobId).toBeTruthy();
+
+    // 5. Wait until export is READY
+    await expect(
+      page.locator('.badge-ready')
+    ).toBeVisible({ timeout: 120_000 });
+
+    
+    // 6. Verify actual GZIP-compressed CSV download
+    const downloadButton = page.getByRole('button', {
+      name: 'Download CSV',
+    });
+
+    await expect(downloadButton).toBeVisible();
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      downloadButton.click(),
+    ]);
+
+    const filename = download.suggestedFilename();
+
+    expect(filename).toMatch(/\.csv\.gz$/i);
+
+    const failure = await download.failure();
+    expect(failure).toBeNull();
+
+    const filePath = await download.path();
+    expect(filePath).not.toBeNull();
+
+    const compressedContent = await readFile(filePath!);
+
+    // Decompress GZIP data
+    const csvBytes = gunzipSync(compressedContent);
+
+    const csvContent = new TextDecoder().decode(csvBytes);
+
+    // Verify CSV content
+    const csvLines = csvContent
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .filter(line => line.trim().length > 0);
+
+    expect(csvLines.length).toBeGreaterThan(1);
+
+    const header = csvLines[0];
+
+    expect(header.trim().length).toBeGreaterThan(0);
+
+    console.log('Downloaded file:', filename);
+    console.log('CSV header:', header);
+    console.log('CSV records:', csvLines.length - 1);
+
+
+    // 7. Verify export history
+    await page.getByRole('link', {
+      name: 'View in History',
+    }).click();
+
+    await expect(
+      page.getByRole('heading', { name: 'Export History' })
+    ).toBeVisible();
+
+    const jobCell = page.getByRole('cell', {
+      name: `#${jobId}`,
+    });
+
+    await expect(jobCell).toBeVisible();
+
+    // 8. Test READY filter
+    await page.getByLabel('Filter by status').selectOption('READY');
+
+    await expect(jobCell).toBeVisible();
+
+    
+    // 9. Test date range filter
+    // Include yesterday and tomorrow to avoid timezone boundary issues.
+
+    const formatDate = (date: Date) => {
+      const year = date.getFullYear();
+      const month = String(date.getMonth() + 1).padStart(2, '0');
+      const day = String(date.getDate()).padStart(2, '0');
+
+      return `${year}-${month}-${day}`;
+    };
+
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+
+    await page.getByLabel('From date').fill(formatDate(yesterday));
+    await page.getByLabel('To date').fill(formatDate(tomorrow));
+
+    await expect(jobCell).toBeVisible({ timeout: 15000 });
+
+
+    // 10. Test FAILED filter
+    await page.getByLabel('Filter by status').selectOption('FAILED');
+
+    await expect(jobCell).toHaveCount(0);
+
+    // 11. Clear filters
+    await page.getByRole('button', {
+      name: 'Clear Filters',
+    }).click();
+
+    await expect(jobCell).toBeVisible();
+  });
+});

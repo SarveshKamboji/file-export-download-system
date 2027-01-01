@@ -1,0 +1,20 @@
+spring:
+  datasource:
+    url: ${DB_URL}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+
+app:
+  storage:
+    mode: ${STORAGE_MODE:s3}
+    path-style: ${S3_PATH_STYLE:false}
+
+management:
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    root: WARN
+    com.growfin.export: INFO
