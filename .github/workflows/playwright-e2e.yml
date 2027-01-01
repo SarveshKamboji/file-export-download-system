@@ -1,0 +1,91 @@
+
+name: Playwright E2E CI (Reusable)
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  playwright-e2e:
+    name: Playwright End-to-End Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      DB_PASSWORD: ci-db-password
+      S3_ACCESS_KEY: ci-storage-user
+      S3_SECRET_KEY: ci-storage-secret-password
+      JWT_SECRET: ci-jwt-secret-key-at-least-32-characters-long
+      DEMO_ADMIN_PASSWORD: Admin@12345
+      DEMO_VIEWER_PASSWORD: Viewer@12345
+      SPRING_PROFILES_ACTIVE: dev
+      STORAGE_MODE: s3
+      S3_BUCKET: exports
+      S3_REGION: us-east-1
+      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      E2E_ADMIN_USER: demo-user
+      E2E_ADMIN_PASS: Admin@12345
+      VITE_PROXY_TARGET: http://localhost:8080
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set Up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Start Backend and Infrastructure
+        run: docker compose up -d --build backend
+
+      - name: Wait for Backend Health
+        run: |
+          for i in {1..60}; do
+            if curl -fsS http://localhost:8080/actuator/health; then
+              echo "Backend is healthy"
+              exit 0
+            fi
+            sleep 5
+          done
+
+          echo "Backend failed to become healthy"
+          docker compose logs backend
+          exit 1
+
+      - name: Install Frontend Dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E Tests
+        working-directory: frontend
+        run: npm run test:e2e
+        env:
+          CI: true
+
+      - name: Upload Playwright Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-reports
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Collect Docker Logs on Failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop Docker Services
+        if: always()
+        run: docker compose down -v
