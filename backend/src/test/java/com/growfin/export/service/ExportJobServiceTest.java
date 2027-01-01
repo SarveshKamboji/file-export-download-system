@@ -148,7 +148,7 @@ class ExportJobServiceTest {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         when(jobRepository.find(1L, "alice"))
                 .thenReturn(Optional.of(jobRow(1L, 4L, "alice", "READY", 50L, "exports/1-1.csv.gz", now.plusDays(3))));
-        when(fileStorage.presignDownloadUrl(eq("exports/1-1.csv.gz"), eq(Duration.ofMinutes(5)), eq("export-1.csv")))
+        when(fileStorage.presignDownloadUrl(eq("exports/1-1.csv.gz"), eq(Duration.ofMinutes(5)), eq("export-1.csv.gz")))
                 .thenReturn(new FileStorage.PresignedDownload(
                         URI.create("http://localhost:9000/exports/1-1.csv.gz?sig=abc").toURL(),
                         now.plusMinutes(5)
@@ -160,7 +160,7 @@ class ExportJobServiceTest {
         // Caps TTL when expiry is under 5 minutes
         when(jobRepository.find(2L, "alice"))
                 .thenReturn(Optional.of(jobRow(2L, 4L, "alice", "READY", 50L, "exports/2-1.csv.gz", now.plusSeconds(90))));
-        when(fileStorage.presignDownloadUrl(eq("exports/2-1.csv.gz"), any(Duration.class), eq("export-2.csv")))
+        when(fileStorage.presignDownloadUrl(eq("exports/2-1.csv.gz"), any(Duration.class), eq("export-2.csv.gz")))
                 .thenAnswer(inv -> {
                     Duration ttl = inv.getArgument(1);
                     assertThat(ttl).isLessThanOrEqualTo(Duration.ofSeconds(90));

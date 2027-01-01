@@ -1,3 +1,4 @@
+
 import { gunzipSync } from 'fflate';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -24,7 +25,6 @@ test.describe('File Export / Download E2E', () => {
     await page.getByRole('button', { name: 'Sign in' }).click();
 
     const response = await responsePromise;
-
     expect(response.status()).toBe(200);
 
     await expect(
@@ -38,7 +38,13 @@ test.describe('File Export / Download E2E', () => {
       page.getByRole('heading', { name: 'Export Definitions' })
     ).toBeVisible();
 
-    await page.getByRole('button', { name: '+ New Definition' }).click();
+    const newDefinitionButton = page.getByRole('button', {
+      name: '+ New Definition',
+      exact: true,
+    }).first();
+
+    await expect(newDefinitionButton).toBeVisible();
+    await newDefinitionButton.click();
 
     await page.getByLabel('Definition Name').fill(defName);
 
@@ -82,7 +88,6 @@ test.describe('File Export / Download E2E', () => {
     await expect(jobHeading).toBeVisible();
 
     const jobHeadingText = await jobHeading.textContent();
-
     const jobId = jobHeadingText?.match(/#(\d+)/)?.[1];
 
     expect(jobId).toBeTruthy();
@@ -92,8 +97,7 @@ test.describe('File Export / Download E2E', () => {
       page.locator('.badge-ready')
     ).toBeVisible({ timeout: 120_000 });
 
-    
-    // 6. Verify actual GZIP-compressed CSV download
+    // 6. Verify GZIP-compressed CSV download
     const downloadButton = page.getByRole('button', {
       name: 'Download CSV',
     });
@@ -117,10 +121,41 @@ test.describe('File Export / Download E2E', () => {
 
     const compressedContent = await readFile(filePath!);
 
-    // Decompress GZIP data
-    const csvBytes = gunzipSync(compressedContent);
+    // Diagnose downloaded file
+    console.log('Downloaded file:', filename);
+    console.log('Downloaded file size:', compressedContent.length);
+    console.log(
+      'First 4 bytes:',
+      compressedContent.subarray(0, 4).toString('hex')
+    );
 
-    const csvContent = new TextDecoder().decode(csvBytes);
+    // Validate non-empty GZIP file
+    expect(
+      compressedContent.length,
+      'Downloaded export file is empty or too small'
+    ).toBeGreaterThan(18);
+
+    // GZIP magic bytes: 1f 8b
+    expect(
+      compressedContent[0],
+      'Invalid GZIP signature: first byte should be 0x1f'
+    ).toBe(0x1f);
+
+    expect(
+      compressedContent[1],
+      'Invalid GZIP signature: second byte should be 0x8b'
+    ).toBe(0x8b);
+
+    // Decompress GZIP data
+    let csvContent: string;
+
+    try {
+      const csvBytes = gunzipSync(compressedContent);
+      csvContent = new TextDecoder().decode(csvBytes);
+    } catch (error) {
+      console.error('GZIP decompression failed:', error);
+      throw error;
+    }
 
     // Verify CSV content
     const csvLines = csvContent
@@ -134,10 +169,8 @@ test.describe('File Export / Download E2E', () => {
 
     expect(header.trim().length).toBeGreaterThan(0);
 
-    console.log('Downloaded file:', filename);
     console.log('CSV header:', header);
     console.log('CSV records:', csvLines.length - 1);
-
 
     // 7. Verify export history
     await page.getByRole('link', {
@@ -148,21 +181,17 @@ test.describe('File Export / Download E2E', () => {
       page.getByRole('heading', { name: 'Export History' })
     ).toBeVisible();
 
-    const jobCell = page.getByRole('cell', {
-      name: `#${jobId}`,
-    });
+    const jobCell = page
+      .locator('td[data-label="ID"]')
+      .getByText(`#${jobId}`, { exact: true });
 
-    await expect(jobCell).toBeVisible();
 
     // 8. Test READY filter
     await page.getByLabel('Filter by status').selectOption('READY');
 
     await expect(jobCell).toBeVisible();
 
-    
     // 9. Test date range filter
-    // Include yesterday and tomorrow to avoid timezone boundary issues.
-
     const formatDate = (date: Date) => {
       const year = date.getFullYear();
       const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -180,8 +209,7 @@ test.describe('File Export / Download E2E', () => {
     await page.getByLabel('From date').fill(formatDate(yesterday));
     await page.getByLabel('To date').fill(formatDate(tomorrow));
 
-    await expect(jobCell).toBeVisible({ timeout: 15000 });
-
+    await expect(jobCell).toBeVisible({ timeout: 15_000 });
 
     // 10. Test FAILED filter
     await page.getByLabel('Filter by status').selectOption('FAILED');

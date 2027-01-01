@@ -150,7 +150,7 @@ public class ExportJobService {
             throw new ApiException(HttpStatus.GONE, "EXPORT_EXPIRED", "Export has expired");
         }
 
-        var presigned = fileStorage.presignDownloadUrl(row.fileKey(), ttl, "export-" + row.id() + ".csv");
+        var presigned = fileStorage.presignDownloadUrl(row.fileKey(), ttl, "export-" + row.id() + ".csv.gz");
         return new DownloadUrlResponse(presigned.url().toString(), presigned.expiresAt());
     }
 

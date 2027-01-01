@@ -4,7 +4,7 @@ name: Commit Message Convention
 on:
   push:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -22,4 +22,46 @@ jobs:
           fetch-depth: 0
 
       - name: Validate Commit Messages
-        uses: wagoid/commitlint-github-action@v6
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          pattern='^(feat|fix|docs|test|refactor|chore|ci|build|perf|style|revert)(\([a-z0-9._/-]+\))?: .+'
+
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base="$PR_BASE_SHA"
+            head="$PR_HEAD_SHA"
+          else
+            base="$BEFORE_SHA"
+            head="$CURRENT_SHA"
+          fi
+
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            echo "No previous commit found. Checking the latest commit."
+            commits=$(git rev-list -n 1 "$head")
+          else
+            commits=$(git rev-list --no-merges "$base..$head")
+          fi
+
+          if [[ -z "$commits" ]]; then
+            echo "No commits to validate."
+            exit 0
+          fi
+
+          while IFS= read -r commit; do
+            subject=$(git log -1 --format=%s "$commit")
+
+            if [[ ! "$subject" =~ $pattern ]]; then
+              echo "::error::Invalid commit message: $subject"
+              echo "Use Conventional Commit format."
+              exit 1
+            fi
+
+            echo "Valid commit: $subject"
+          done <<< "$commits"
