@@ -30,11 +30,9 @@ jobs:
       VITE_PROXY_TARGET: http://localhost:8080
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout and Setup Node.js
         uses: actions/checkout@v4
-
-      - name: Set Up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
@@ -57,13 +55,24 @@ jobs:
           docker compose logs backend
           exit 1
 
-      - name: Install Frontend Dependencies
-        working-directory: frontend
-        run: npm ci
+      - name: Seed E2E Invoice Data
+        run: |
+          docker compose exec -T db psql \
+            -U export \
+            -d export \
+            -v ON_ERROR_STOP=1 \
+            < backend/src/test/resources/e2e-seed.sql
 
-      - name: Install Playwright Chromium
+          docker compose exec -T db psql \
+            -U export \
+            -d export \
+            -c "SELECT COUNT(*) AS e2e_invoice_count FROM invoice WHERE invoice_no LIKE 'E2E-INV-%';"
+
+      - name: Install Frontend Dependencies and Playwright
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
 
       - name: Run Playwright E2E Tests
         working-directory: frontend

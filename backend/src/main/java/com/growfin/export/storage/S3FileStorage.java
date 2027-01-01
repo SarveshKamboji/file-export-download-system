@@ -65,8 +65,7 @@ public class S3FileStorage implements FileStorage {
         PutObjectRequest request = PutObjectRequest.builder()
                 .bucket(bucket)
                 .key(key)
-                .contentType("text/csv; charset=utf-8")
-                .contentEncoding("gzip")
+                .contentType("application/gzip")
                 .contentDisposition("attachment; filename=\"" + safeFilename(downloadFilename) + "\"")
                 .contentLength(sizeBytes)
                 .build();
