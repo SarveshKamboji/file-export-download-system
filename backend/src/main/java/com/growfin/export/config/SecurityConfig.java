@@ -1,6 +1,8 @@
 package com.growfin.export.config;
 
 import com.growfin.export.api.GlobalExceptionHandler;
+import com.growfin.export.filter.RateLimitFilter;
+import com.growfin.export.service.RateLimitService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -22,6 +24,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoders;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
@@ -37,11 +40,19 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 @Configuration
-@EnableConfigurationProperties(SecurityProperties.class)
+@EnableConfigurationProperties({SecurityProperties.class, RateLimitProperties.class})
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper jsonMapper) throws Exception {
+    RateLimitService rateLimitService(RateLimitProperties rateLimitProperties) {
+        return new RateLimitService(rateLimitProperties);
+    }
+
+    @Bean
+    SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            JsonMapper jsonMapper,
+            RateLimitService rateLimitService) throws Exception {
         AuthenticationEntryPoint jsonEntryPoint = (request, response, authException) ->
                 writeError(response, request, jsonMapper, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
                         "Authentication required");
@@ -77,6 +88,9 @@ public class SecurityConfig {
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
                         .authenticationEntryPoint(jsonEntryPoint)
                         .accessDeniedHandler(jsonAccessDenied))
+                .addFilterAfter(
+                        new RateLimitFilter(rateLimitService, jsonMapper),
+                        BearerTokenAuthenticationFilter.class)
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(jsonEntryPoint)
                         .accessDeniedHandler(jsonAccessDenied))

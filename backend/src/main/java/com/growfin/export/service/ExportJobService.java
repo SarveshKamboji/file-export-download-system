@@ -2,10 +2,12 @@ package com.growfin.export.service;
 
 import com.growfin.export.api.ApiException;
 import com.growfin.export.api.FieldError;
+import com.growfin.export.config.RateLimitProperties;
 import com.growfin.export.dto.CreateExportRequest;
 import com.growfin.export.dto.CreateExportResponse;
 import com.growfin.export.dto.DownloadUrlResponse;
 import com.growfin.export.dto.ExportJobResponse;
+import com.growfin.export.exception.RateLimitExceededException;
 import com.growfin.export.repository.ExportDefinitionRepository;
 import com.growfin.export.repository.ExportJobRepository;
 import com.growfin.export.storage.FileStorage;
@@ -47,18 +49,21 @@ public class ExportJobService {
     private final ExportSpecValidator validator;
     private final FileStorage fileStorage;
     private final JsonMapper json;
+    private final RateLimitProperties rateLimitProperties;
 
     public ExportJobService(
             ExportJobRepository jobRepository,
             ExportDefinitionRepository definitionRepository,
             ExportSpecValidator validator,
             FileStorage fileStorage,
-            JsonMapper json) {
+            JsonMapper json,
+            RateLimitProperties rateLimitProperties) {
         this.jobRepository = jobRepository;
         this.definitionRepository = definitionRepository;
         this.validator = validator;
         this.fileStorage = fileStorage;
         this.json = json;
+        this.rateLimitProperties = rateLimitProperties;
     }
 
     public CreateExportResponse create(CreateExportRequest request, String owner) {
@@ -72,6 +77,18 @@ public class ExportJobService {
         Map<String, Object> mergedFilters = validator.mergeFilters(savedFilters, request.filters());
 
         validator.validate(columns, mergedFilters);
+
+        if (rateLimitProperties.enabled()) {
+            long activeCount = jobRepository.countActiveByOwner(owner);
+            if (activeCount >= rateLimitProperties.maxActiveExports()) {
+                throw new RateLimitExceededException(
+                        "ACTIVE_EXPORT_LIMIT_EXCEEDED",
+                        "Maximum of " + rateLimitProperties.maxActiveExports()
+                                + " active export jobs allowed per user",
+                        rateLimitProperties.activeExportRetryAfterSeconds()
+                );
+            }
+        }
 
         var created = jobRepository.insertQueued(
                 definition.id(),
