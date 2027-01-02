@@ -85,6 +85,14 @@ public class ExportJobRepository {
         return total == null ? 0L : total;
     }
 
+    public long countActiveByOwner(String owner) {
+        Long total = jdbc.queryForObject("""
+                SELECT count(*) FROM export_job
+                WHERE owner = ? AND status IN ('QUEUED', 'RUNNING')
+                """, Long.class, owner);
+        return total == null ? 0L : total;
+    }
+
     public Optional<Row> claimNextJob() {
         return jdbc.query("""
                 WITH next_job AS (

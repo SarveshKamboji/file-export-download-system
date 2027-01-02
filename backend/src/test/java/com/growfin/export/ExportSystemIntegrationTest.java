@@ -312,6 +312,42 @@ class ExportSystemIntegrationTest {
         assertThat((String) row.get("last_error")).contains("Unsupported export column");
     }
 
+    @Test
+    void enforcesActiveExportJobLimitPerUserIgnoringCompletedAndFailedJobs() throws Exception {
+        String aliceJwt = login("alice", "alice-pw");
+        String charlieJwt = login("charlie", "charlie-pw");
+
+        var defRes = postJson("/api/export-definitions", aliceJwt, """
+                {"name":"Active Limit Test","columns":["invoiceNo"],"filters":{},"format":"CSV"}
+                """);
+        long defId = json.readTree(defRes.body()).get("id").asLong();
+
+        // Seed 1 READY and 1 FAILED job for alice — these must NOT count as active
+        jdbc.update("""
+                INSERT INTO export_job (definition_id, owner, columns, filters, status)
+                VALUES
+                  (?, 'alice', '["invoiceNo"]', '{}', 'READY'),
+                  (?, 'alice', '["invoiceNo"]', '{}', 'FAILED')
+                """, defId, defId);
+
+        // Alice can queue 5 active jobs
+        for (int i = 0; i < 5; i++) {
+            var res = postJson("/api/exports", aliceJwt, "{\"definitionId\":" + defId + "}");
+            assertThat(res.statusCode()).isEqualTo(202);
+        }
+
+        // Alice's 6th active job is rejected with 429 + Retry-After
+        var sixthRes = postJson("/api/exports", aliceJwt, "{\"definitionId\":" + defId + "}");
+        assertThat(sixthRes.statusCode()).isEqualTo(429);
+        assertThat(sixthRes.headers().firstValue("Retry-After")).isPresent();
+        assertThat(json.readTree(sixthRes.body()).get("code").asText())
+                .isEqualTo("ACTIVE_EXPORT_LIMIT_EXCEEDED");
+
+        // Charlie has an independent limit and can still queue an export
+        var charlieRes = postJson("/api/exports", charlieJwt, "{\"definitionId\":" + defId + "}");
+        assertThat(charlieRes.statusCode()).isEqualTo(202);
+    }
+
     private String login(String username, String password) throws Exception {
         var res = postJson("/api/auth/login", null,
                 "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}");

@@ -2,7 +2,9 @@ package com.growfin.export.service;
 
 import com.growfin.export.api.ApiException;
 import com.growfin.export.api.FieldError;
+import com.growfin.export.config.RateLimitProperties;
 import com.growfin.export.dto.CreateExportRequest;
+import com.growfin.export.exception.RateLimitExceededException;
 import com.growfin.export.repository.ExportDefinitionRepository;
 import com.growfin.export.repository.ExportJobRepository;
 import com.growfin.export.storage.FileStorage;
@@ -54,7 +56,8 @@ class ExportJobServiceTest {
                 definitionRepository,
                 new ExportSpecValidator(mapper),
                 fileStorage,
-                mapper
+                mapper,
+                RateLimitProperties.defaults()
         );
     }
 
@@ -96,6 +99,46 @@ class ExportJobServiceTest {
                 .isInstanceOf(ApiException.class)
                 .extracting(ex -> ((ApiException) ex).getStatus())
                 .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void createRejectsWhenUserHasFiveActiveJobs() {
+        var now = OffsetDateTime.now(ZoneOffset.UTC);
+        when(definitionRepository.findById(4L))
+                .thenReturn(Optional.of(new ExportDefinitionRepository.Row(
+                        4L, "Saved", "[\"invoiceNo\"]", "{}", "CSV", now, now)));
+        when(jobRepository.countActiveByOwner("alice")).thenReturn(5L);
+
+        assertThatThrownBy(() -> service.create(new CreateExportRequest(4L, null), "alice"))
+                .isInstanceOf(RateLimitExceededException.class)
+                .satisfies(ex -> {
+                    var rle = (RateLimitExceededException) ex;
+                    assertThat(rle.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                    assertThat(rle.getCode()).isEqualTo("ACTIVE_EXPORT_LIMIT_EXCEEDED");
+                    assertThat(rle.getRetryAfterSeconds()).isEqualTo(30L);
+                });
+    }
+
+    @Test
+    void createAllowsActiveJobsWhenRateLimitingDisabled() {
+        JsonMapper mapper = JsonMapper.builder().build();
+        var disabledService = new ExportJobService(
+                jobRepository,
+                definitionRepository,
+                new ExportSpecValidator(mapper),
+                fileStorage,
+                mapper,
+                new RateLimitProperties(false, 10, 10, 30, 5, 30)
+        );
+        var now = OffsetDateTime.now(ZoneOffset.UTC);
+        when(definitionRepository.findById(4L))
+                .thenReturn(Optional.of(new ExportDefinitionRepository.Row(
+                        4L, "Saved", "[\"invoiceNo\"]", "{}", "CSV", now, now)));
+        when(jobRepository.insertQueued(eq(4L), eq("alice"), any(), any()))
+                .thenReturn(jobRow(100L, 4L, "alice", "QUEUED", null, null, null));
+
+        var created = disabledService.create(new CreateExportRequest(4L, null), "alice");
+        assertThat(created.id()).isEqualTo(100L);
     }
 
     @Test
